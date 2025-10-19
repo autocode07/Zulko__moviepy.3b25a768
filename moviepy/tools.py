@@ -70,7 +70,6 @@ def cvsecs(time):
     >>> cvsecs('33.5')      # only secs
     33.5
     """
-    factors = (1, 60, 3600)
 
     if isinstance(time, str):
         time = [float(f.replace(",", ".")) for f in time.split(":")]
