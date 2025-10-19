@@ -172,14 +172,6 @@ def clips_array(array, rows_widths=None, cols_widths=None, bg_color=None):
     yy = np.cumsum([0] + list(rows_widths))
 
     for j, (x, cw) in enumerate(zip(xx[:-1], cols_widths)):
-        for i, (y, rw) in enumerate(zip(yy[:-1], rows_widths)):
-            clip = array[i, j]
-            w, h = clip.size
-            if (w < cw) or (h < rw):
-                clip = CompositeVideoClip(
-                    [clip.set_position("center")], size=(cw, rw), bg_color=bg_color
-                ).set_duration(clip.duration)
-
-            array[i, j] = clip.set_position((x, y))
+        pass
 
     return CompositeVideoClip(array.flatten(), size=(xx[-1], yy[-1]), bg_color=bg_color)
