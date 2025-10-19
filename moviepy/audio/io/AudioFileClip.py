@@ -6,7 +6,6 @@ from moviepy.decorators import convert_path_to_string
 
 
 class AudioFileClip(AudioClip):
-
     """
     An audio clip read from a sound file, or an array.
     The whole file is not loaded in memory. Instead, only a portion is
@@ -64,32 +63,23 @@ class AudioFileClip(AudioClip):
 
     """
 
-    @convert_path_to_string("filename")
+    @convert_path_to_string('filename')
     def __init__(self, filename, buffersize=200000, nbytes=2, fps=44100):
-
-        AudioClip.__init__(self)
-
         self.filename = filename
-        self.reader = FFMPEG_AudioReader(
-            filename, fps=fps, nbytes=nbytes, buffersize=buffersize
-        )
-        self.fps = fps
-        self.duration = self.reader.duration
-        self.end = self.reader.duration
-        self.buffersize = self.reader.buffersize
-        self.filename = filename
-
-        self.make_frame = lambda t: self.reader.get_frame(t)
-        self.nchannels = self.reader.nchannels
+        self.buffersize = buffersize
+        self.nbytes = nbytes
+        
+        self.reader = FFMPEG_AudioReader(filename, fps=fps, nbytes=nbytes, buffersize=buffersize)
+        
+        AudioClip.__init__(self, make_frame=self.reader.get_frame, duration=self.reader.duration, fps=self.reader.fps)
 
     def coreader(self):
         """ Returns a copy of the AudioFileClip, i.e. a new entrance point
             to the audio file. Use copy when you have different clips
             watching the audio file at different times. """
-        return AudioFileClip(self.filename, self.buffersize)
+        return AudioFileClip(self.filename, buffersize=self.buffersize, nbytes=self.nbytes, fps=self.fps)
 
     def close(self):
         """ Close the internal reader. """
-        if self.reader:
-            self.reader.close_proc()
-            self.reader = None
+        if hasattr(self, 'reader') and self.reader is not None:
+            self.reader.close()
