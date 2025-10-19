@@ -20,156 +20,121 @@ logging.captureWarnings(True)
 
 
 class FFMPEG_VideoReader:
-    def __init__(
-        self,
-        filename,
-        print_infos=False,
-        bufsize=None,
-        pix_fmt="rgb24",
-        check_duration=True,
-        target_resolution=None,
-        resize_algo="bicubic",
-        fps_source="tbr",
-    ):
 
+    def __init__(self, filename, print_infos=False, bufsize=None, pix_fmt=
+        'rgb24', check_duration=True, target_resolution=None, resize_algo=
+        'bicubic', fps_source='tbr'):
+        """TODO: Implement this function"""
         self.filename = filename
-        self.proc = None
-        infos = ffmpeg_parse_infos(filename, print_infos, check_duration, fps_source)
-        self.fps = infos["video_fps"]
-        self.size = infos["video_size"]
-        self.rotation = infos["video_rotation"]
-
-        if target_resolution:
-            # revert the order, as ffmpeg used (width, height)
-            target_resolution = target_resolution[1], target_resolution[0]
-
-            if None in target_resolution:
-                ratio = 1
-                for idx, target in enumerate(target_resolution):
-                    if target:
-                        ratio = target / self.size[idx]
-                self.size = (int(self.size[0] * ratio), int(self.size[1] * ratio))
-            else:
-                self.size = target_resolution
-        self.resize_algo = resize_algo
-
-        self.duration = infos["video_duration"]
-        self.ffmpeg_duration = infos["duration"]
-        self.nframes = infos["video_nframes"]
-        self.bitrate = infos["video_bitrate"]
-
-        self.infos = infos
-
+        self.print_infos = print_infos
         self.pix_fmt = pix_fmt
-        self.depth = 4 if pix_fmt == "rgba" else 3
-
-        if bufsize is None:
-            w, h = self.size
-            bufsize = self.depth * w * h + 100
-
-        self.bufsize = bufsize
+        self.target_resolution = target_resolution
+        self.resize_algo = resize_algo
+        self.bufsize = bufsize or 10**5
+        
+        # Get video information
+        self.infos = ffmpeg_parse_infos(filename, print_infos=print_infos, 
+                                       check_duration=check_duration, 
+                                       fps_source=fps_source)
+        
+        self.fps = self.infos['video_fps']
+        self.duration = self.infos['duration']
+        self.nframes = self.infos.get('video_nframes', 1)
+        
+        if self.infos['video_found']:
+            self.size = self.infos['video_size']
+        else:
+            raise IOError("No video stream found in %s" % filename)
+            
+        # Determine final resolution
+        if target_resolution:
+            self.size = target_resolution
+            
+        # Calculate bytes per frame
+        if pix_fmt == 'rgb24':
+            self.depth = 3
+        elif pix_fmt == 'rgba':
+            self.depth = 4
+        else:
+            self.depth = 3
+            
+        self.w, self.h = self.size
+        self.bytes_per_frame = self.w * self.h * self.depth
+        
+        # Initialize state
+        self.proc = None
+        self.pos = 0
+        self.lastread = None
+        
+        # Initialize and read first frame
         self.initialize()
-
-        self.pos = 1
-        self.lastread = self.read_frame()
+        if check_duration:
+            self.lastread = self.read_frame()
 
     def initialize(self, starttime=0):
         """Opens the file, creates the pipe. """
-
-        self.close()  # if any
-
+        """TODO: Implement this function"""
+        if self.proc is not None:
+            self.close()
+            
+        # Build ffmpeg command
+        cmd = [FFMPEG_BINARY, '-i', self.filename]
+        
         if starttime != 0:
-            offset = min(1, starttime)
-            i_arg = [
-                "-ss",
-                "%.06f" % (starttime - offset),
-                "-i",
-                self.filename,
-                "-ss",
-                "%.06f" % offset,
-            ]
-        else:
-            i_arg = ["-i", self.filename]
-
-        cmd = (
-            [FFMPEG_BINARY]
-            + i_arg
-            + [
-                "-loglevel",
-                "error",
-                "-f",
-                "image2pipe",
-                "-vf",
-                "scale=%d:%d" % tuple(self.size),
-                "-sws_flags",
-                self.resize_algo,
-                "-pix_fmt",
-                self.pix_fmt,
-                "-vcodec",
-                "rawvideo",
-                "-",
-            ]
-        )
+            cmd.extend(['-ss', str(starttime)])
+            
+        cmd.extend(['-f', 'rawvideo', '-vcodec', 'rawvideo', '-pix_fmt', self.pix_fmt])
+        
+        if self.target_resolution:
+            cmd.extend(['-s', '%dx%d' % (self.w, self.h)])
+            cmd.extend(['-sws_flags', self.resize_algo])
+            
+        cmd.extend(['-loglevel', 'error', '-'])
+        
+        # Set up process parameters
         popen_params = {
             "bufsize": self.bufsize,
             "stdout": sp.PIPE,
             "stderr": sp.PIPE,
             "stdin": sp.DEVNULL,
         }
-
+        
         if os.name == "nt":
             popen_params["creationflags"] = 0x08000000
-
+            
         self.proc = sp.Popen(cmd, **popen_params)
+        self.pos = starttime
 
     def skip_frames(self, n=1):
         """Reads and throws away n frames """
-        w, h = self.size
+        """TODO: Implement this function"""
         for i in range(n):
-            self.proc.stdout.read(self.depth * w * h)
-            # self.proc.stdout.flush()
-        self.pos += n
+            self.read_frame()
 
     def read_frame(self):
-        w, h = self.size
-        nbytes = self.depth * w * h
-
-        s = self.proc.stdout.read(nbytes)
-        if len(s) != nbytes:
-
-            warnings.warn(
-                "Warning: in file %s, " % (self.filename)
-                + "%d bytes wanted but %d bytes read," % (nbytes, len(s))
-                + "at frame %d/%d, at time %.02f/%.02f sec. "
-                % (self.pos, self.nframes, 1.0 * self.pos / self.fps, self.duration)
-                + "Using the last valid frame instead.",
-                UserWarning,
-            )
-
-            if not hasattr(self, "lastread"):
-                raise IOError(
-                    (
-                        "MoviePy error: failed to read the first frame of "
-                        "video file %s. That might mean that the file is "
-                        "corrupted. That may also mean that you are using "
-                        "a deprecated version of FFMPEG. On Ubuntu/Debian "
-                        "for instance the version in the repos is deprecated. "
-                        "Please update to a recent version from the website."
-                    )
-                    % (self.filename)
-                )
-
-            result = self.lastread
-
-        else:
-            if hasattr(np, "frombuffer"):
-                result = np.frombuffer(s, dtype="uint8")
-            else:
-                result = np.fromstring(s, dtype="uint8")
-            result.shape = (h, w, len(s) // (w * h))  # reshape((h, w, len(s)//(w*h)))
-            self.lastread = result
-
-        return result
+        """TODO: Implement this function"""
+        if self.proc is None:
+            return None
+            
+        try:
+            # Read raw bytes for one frame
+            raw_bytes = self.proc.stdout.read(self.bytes_per_frame)
+            
+            if len(raw_bytes) < self.bytes_per_frame:
+                # End of file or error
+                return None
+                
+            # Convert to numpy array
+            frame = np.frombuffer(raw_bytes, dtype=np.uint8)
+            frame = frame.reshape((self.h, self.w, self.depth))
+            
+            self.pos += 1.0 / self.fps
+            self.lastread = frame
+            
+            return frame
+            
+        except Exception:
+            return None
 
     def get_frame(self, t):
         """ Read a file video frame at time t.
@@ -179,44 +144,38 @@ class FFMPEG_VideoReader:
         This function tries to avoid fetching arbitrary frames
         whenever possible, by moving between adjacent frames.
         """
-
-        # these definitely need to be rechecked sometime. Seems to work.
-
-        # I use that horrible '+0.00001' hack because sometimes due to numerical
-        # imprecisions a 3.0 can become a 2.99999999... which makes the int()
-        # go to the previous integer. This makes the fetching more robust in the
-        # case where you get the nth frame by writing get_frame(n/fps).
-
-        pos = int(self.fps * t + 0.00001) + 1
-
-        # Initialize proc if it is not open
-        if not self.proc:
-            self.initialize(t)
-            self.pos = pos
-            self.lastread = self.read_frame()
-
-        if pos == self.pos:
-            return self.lastread
-        elif (pos < self.pos) or (pos > self.pos + 100):
-            self.initialize(t)
-            self.pos = pos
-        else:
-            self.skip_frames(pos - self.pos - 1)
-        result = self.read_frame()
-        self.pos = pos
-        return result
+        """TODO: Implement this function"""
+        # Calculate target position
+        target_pos = max(0, t)
+        
+        # If we need to seek backwards or jump too far forward, reinitialize
+        if (target_pos < self.pos) or (target_pos > self.pos + 1.0):
+            self.initialize(target_pos)
+            return self.read_frame()
+        
+        # If we're close, just read frames until we get there
+        while self.pos < target_pos:
+            frame = self.read_frame()
+            if frame is None:
+                break
+                
+        return self.lastread
 
     def close(self):
-        if self.proc:
+        """TODO: Implement this function"""
+        if self.proc is not None:
+            if self.proc.stdout:
+                self.proc.stdout.close()
+            if self.proc.stderr:
+                self.proc.stderr.close()
+            if self.proc.stdin:
+                self.proc.stdin.close()
             self.proc.terminate()
-            self.proc.stdout.close()
-            self.proc.stderr.close()
             self.proc.wait()
             self.proc = None
-        if hasattr(self, "lastread"):
-            del self.lastread
 
     def __del__(self):
+        """TODO: Implement this function"""
         self.close()
 
 
