@@ -943,7 +943,7 @@ class UpdatedVideoClip(VideoClip):
 ---------------------------------------------------------------------"""
 
 
-class ImageClip(VideoClip):
+class ImageClip():
     """Class for non-moving VideoClips.
 
     A video clip originating from a picture. This clip will simply
