@@ -34,62 +34,6 @@ class FFMPEG_AudioWriter:
 
     """
 
-    def __init__(
-        self,
-        filename,
-        fps_input,
-        nbytes=2,
-        nchannels=2,
-        codec="libfdk_aac",
-        bitrate=None,
-        input_video=None,
-        logfile=None,
-        ffmpeg_params=None,
-    ):
-        if logfile is None:
-            logfile = sp.PIPE
-        self.logfile = logfile
-        self.filename = filename
-        self.codec = codec
-        self.ext = self.filename.split(".")[-1]
-
-        # order is important
-        cmd = [
-            FFMPEG_BINARY,
-            "-y",
-            "-loglevel",
-            "error" if logfile == sp.PIPE else "info",
-            "-f",
-            "s%dle" % (8 * nbytes),
-            "-acodec",
-            "pcm_s%dle" % (8 * nbytes),
-            "-ar",
-            "%d" % fps_input,
-            "-ac",
-            "%d" % nchannels,
-            "-i",
-            "-",
-        ]
-        if input_video is None:
-            cmd.extend(["-vn"])
-        else:
-            cmd.extend(["-i", input_video, "-vcodec", "copy"])
-
-        cmd.extend(["-acodec", codec] + ["-ar", "%d" % fps_input])
-        cmd.extend(["-strict", "-2"])  # needed to support codec 'aac'
-        if bitrate is not None:
-            cmd.extend(["-ab", bitrate])
-        if ffmpeg_params is not None:
-            cmd.extend(ffmpeg_params)
-        cmd.extend([filename])
-
-        popen_params = {"stdout": sp.DEVNULL, "stderr": logfile, "stdin": sp.PIPE}
-
-        if os.name == "nt":
-            popen_params["creationflags"] = 0x08000000
-
-        self.proc = sp.Popen(cmd, **popen_params)
-
     def write_frames(self, frames_array):
         try:
             self.proc.stdin.write(frames_array.tobytes())
