@@ -847,7 +847,10 @@ class VideoClip(Clip):
         Return a new clip whose audio has been transformed by ``fun``.
 
         """
-        self.audio = self.audio.fx(fun, *a, **k)
+        if self.audio is None:
+            return self
+        else:
+            return self.set_audio(self.audio.fx(fun, *a, **k))
 
 
 class DataVideoClip(VideoClip):
